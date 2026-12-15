@@ -16,6 +16,12 @@ open -g /Applications/DesktopRefresh.app --args --flash
 
 参考脚本的 desktop shows icons 属性未确认可写，进程被终止时延时恢复代码也可能永远不执行，因此本版不切换图标真实状态。若系统不给桌面菜单，可用快捷指令运行上面的命令，无法保证一级右键。无需注入、重启 Finder 或修改安全设置。
 
+## 下载与自动发布
+
+在 [Releases](https://github.com/LeeKasm/MacOS_DesktopRefresh/releases) 选择标有 Pre-release 的版本，下载带版本号的 DMG。需要校验时，将同一版本的 DMG、ZIP 和 SHA256SUMS 放在同一目录，执行 `shasum -a 256 -c SHA256SUMS`。
+
+在 project.yml 中更新 MARKETING_VERSION（格式为 X.Y.Z），推送到 main。构建成功后，工作流读取应用实际版本，自动创建对应的 vX.Y.Z 标签和预发布版，附带中文说明、自动生成的变更记录和安装包。也可以在 Actions 中选择 main 手动运行。已有 Release 会跳过，不覆盖附件。其他分支只构建。
+
 ## 构建
 
 Windows 上编辑 Swift、plist、project.yml 和脚本，保留 LF。推送代码或在 [Actions](https://github.com/LeeKasm/MacOS_DesktopRefresh/actions/workflows/build.yml) 选择 Run workflow。macos-15 使用默认 Xcode 和 XcodeGen。Mac 开发机也可安装 Xcode 和 Homebrew 后执行 bash scripts/build.sh。生成的工程无需提交。
