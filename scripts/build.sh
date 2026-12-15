@@ -1,0 +1,36 @@
+#!/bin/bash
+set -Eeuo pipefail
+trap 'echo "::error::Line $LINENO failed: $BASH_COMMAND"' ERR
+cd "$(dirname "$0")/.."
+mkdir -p build dist
+xcodebuild -version
+sw_vers
+command -v xcodegen || brew install xcodegen
+xcodegen --version
+plutil -lint App/*.plist Extension/*.plist App/*.entitlements Extension/*.entitlements
+xcodegen generate
+xcodebuild -project DesktopRefresh.xcodeproj -scheme DesktopRefresh \
+  -configuration Release -destination 'generic/platform=macOS' \
+  -derivedDataPath "$PWD/build/Derived" ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+  CODE_SIGNING_ALLOWED=NO build
+app=build/Derived/Build/Products/Release/DesktopRefresh.app
+ext="$app/Contents/PlugIns/RefreshFinder.appex"
+for exe in "$ext/Contents/MacOS/RefreshFinder" "$app/Contents/MacOS/DesktopRefresh"; do
+  lipo -info "$exe"
+  lipo -verify_arch arm64 x86_64 "$exe"
+done
+plutil -p "$ext/Contents/Info.plist"
+codesign --force --sign - --entitlements Extension/Extension.entitlements "$ext"
+codesign --force --sign - --entitlements App/App.entitlements "$app"
+for bundle in "$ext" "$app"; do
+  codesign -dv --verbose=4 "$bundle"
+  codesign --verify --all-architectures --strict --verbose=4 "$bundle"
+done
+codesign --verify --deep --strict --verbose=4 "$app"
+ditto -c -k --keepParent "$app" dist/DesktopRefresh.zip
+stage=$(mktemp -d)
+ditto "$app" "$stage/DesktopRefresh.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -ov -volname DesktopRefresh -srcfolder "$stage" -fs HFS+ -format UDZO dist/DesktopRefresh.dmg
+hdiutil verify dist/DesktopRefresh.dmg
+(cd dist && shasum -a 256 DesktopRefresh.{zip,dmg} > SHA256SUMS)
