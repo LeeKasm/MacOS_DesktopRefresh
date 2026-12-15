@@ -42,7 +42,23 @@ final class FinderSync: FIFinderSync {
         return menu
     }
 
+    private var lastRefresh = -Double.infinity
+
     @objc private func refresh(_ sender: NSMenuItem) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastRefresh > 0.25 else { return }
+        lastRefresh = now
         log.notice("refresh clicked")
+        let host = Bundle.main.bundleURL.deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        guard host.pathExtension == "app" else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        config.arguments = ["--flash"]
+        NSWorkspace.shared.openApplication(at: host, configuration: config) { [log] _, error in
+            if let error = error {
+                log.error("launch failed: \(error.localizedDescription, privacy: .private)")
+            }
+        }
     }
 }

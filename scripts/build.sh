@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build dist
 xcodebuild -version
 sw_vers
+export HOMEBREW_NO_AUTO_UPDATE=1
 command -v xcodegen || brew install xcodegen
 xcodegen --version
 plutil -lint App/*.plist Extension/*.plist App/*.entitlements Extension/*.entitlements
@@ -17,7 +18,7 @@ app=build/Derived/Build/Products/Release/DesktopRefresh.app
 ext="$app/Contents/PlugIns/RefreshFinder.appex"
 for exe in "$ext/Contents/MacOS/RefreshFinder" "$app/Contents/MacOS/DesktopRefresh"; do
   lipo -info "$exe"
-  lipo -verify_arch arm64 x86_64 "$exe"
+  lipo "$exe" -verify_arch arm64 x86_64
 done
 plutil -p "$ext/Contents/Info.plist"
 codesign --force --sign - --entitlements Extension/Extension.entitlements "$ext"
