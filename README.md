@@ -1,12 +1,20 @@
-# DesktopRefresh · 0.1 菜单验证版
+# DesktopRefresh · 0.1 闪烁测试版
 
-面向 macOS 13 及以上。当前只验证 Finder Sync 能否在桌面空白处提供单个“刷新”菜单项。点击只写固定的本机日志，无提示、无联网、无文件名记录。未实现闪烁，尚无 macOS 图形界面验收结果。
+面向 macOS 13 及以上。点击“刷新”后，Finder 扩展请求主程序以 --flash 模式在后台短暂启动，在桌面图标之上、普通窗口之下显示壁纸副本，约 80 ms 后移除。无需常驻进程，不写 Finder 设置，不移动图标。尚无 macOS 图形界面验收结果。
+
+**先单独验证闪烁**。关闭其他引导，使用静态图片壁纸，启动应用并点“测试闪烁”。即使系统没有提供右键菜单，也可以独立测试视觉效果。也可在终端执行以下命令。
+
+~~~sh
+open -g /Applications/DesktopRefresh.app --args --flash
+~~~
+
+扩展使用 App Sandbox。主程序为了读取本地壁纸原图，采用未启用 App Sandbox 的普通桌面应用配置，不更改系统安全设置。应用不联网、不截屏、不申请辅助功能和自动化权限。若系统无法提供可读壁纸，跳过对应屏幕。动态、视频、纯色或经过特殊裁剪的壁纸可能无法匹配，桌面小组件也可能短暂被覆盖。冷启动和解码会引入延迟，80 ms 从覆盖窗口显示请求后计时。扩展在 250 ms 内合并重复请求，主程序运行中可能忽略重复启动。窗口不拦截鼠标，显示前设置一秒超时退出保护，进程退出后窗口消失。仅记录本机诊断日志。
 
 ## 可行性与边界
 
 [Apple 的 Finder Sync 指南](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html) 描述的是受监控目录的 Finder 窗口背景。真实桌面是否调用扩展、系统是否折叠菜单，均需实测。扩展只注册用户主目录下的 Desktop，要求容器回调且目标路径完全匹配。Finder 打开 Desktop 本身时也可能显示，这是对照测试，公开参数未提供可靠的桌面窗口标识。重定向的 iCloud 桌面可能不匹配。
 
-参考脚本的 desktop shows icons 属性尚未验证。不要直接切换持久设置，进程被终止时延时恢复代码可能永远不执行。下一阶段先在“脚本编辑器 → 打开字典 → Finder”核实属性和可写性，若需要 Apple 事件还要验证沙盒和自动化授权。当前不申请自动化、辅助功能或录屏权限。只有具备中断安全的实现才进行 80 ms 测试，检查原本隐藏状态、连续点击、进程退出、多显示器、图标坐标和其他窗口。若系统不给桌面菜单，可考虑快捷指令或服务作为手动入口，无法保证一级右键。禁止注入、重启 Finder 或修改安全设置。
+参考脚本的 desktop shows icons 属性未确认可写，进程被终止时延时恢复代码也可能永远不执行，因此本版不切换图标真实状态。若系统不给桌面菜单，可用快捷指令运行上面的命令，无法保证一级右键。无需注入、重启 Finder 或修改安全设置。
 
 ## 构建
 
@@ -25,7 +33,7 @@ Windows 上编辑 Swift、plist、project.yml 和脚本，保留 LF。推送代�
 log stream --level debug --predicate 'subsystem == "io.github.leekasm.DesktopRefresh"'
 ~~~
 
-5. 记录 sw_vers、uname -m、是否使用 iCloud 桌面。检查 registered Desktop，再在真实桌面空白处右键，记录一级、子菜单或缺失。点击后应依次看到 returned menu 和 refresh clicked。重复 20 次，确认无窗口弹出和 Finder 卡顿。图标此时不会闪烁。
+5. 记录 sw_vers、uname -m、是否使用 iCloud 桌面。检查 registered Desktop，再在真实桌面空白处右键，记录一级、子菜单或缺失。点击后应依次看到 returned menu 和 refresh clicked。重复 20 次，确认无窗口弹出和 Finder 卡顿。检查 flash started 和实际闪烁是否吻合，录屏逐帧检查时长、壁纸、Dock、菜单栏、其他窗口、图标坐标和原本隐藏的状态。多屏分别检查。launch failed 表示主程序启动请求失败。
 6. 在 Finder 打开 ~/Desktop 并右键空白处作对照，再测文件、子目录背景和下载目录，后三者不应出现菜单。若只有对照成功，不能判定桌面支持。container without target 或 ignored different directory 分别表示缺少目标或路径不符。若无加载日志，用 pluginkit -m -A -i io.github.leekasm.DesktopRefresh.RefreshFinder 检查注册，查看控制台中对应的签名或沙盒错误。重启 Mac 后不打开主程序再测真实桌面。
 
 ## 卸载
