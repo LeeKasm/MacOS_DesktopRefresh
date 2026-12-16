@@ -54,6 +54,7 @@ final class FinderSync: FIFinderSync {
         guard host.pathExtension == "app" else { return }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
+        config.createsNewApplicationInstance = true
         config.arguments = ["--flash"]
         NSWorkspace.shared.openApplication(at: host, configuration: config) { [log] _, error in
             if let error = error {

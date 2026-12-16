@@ -5,15 +5,15 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.1"
+    CURRENT_PROJECT_VERSION: "2"
     ONLY_ACTIVE_ARCH: NO
     GENERATE_INFOPLIST_FILE: NO
 targets:
   DesktopRefresh:
     type: application
     platform: macOS
-    sources: [App/main.swift]
+    sources: [App/main.swift, App/AppIcon.icns]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.leekasm.DesktopRefresh
