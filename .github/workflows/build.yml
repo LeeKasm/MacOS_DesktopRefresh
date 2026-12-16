@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   universal:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     outputs:
       version: ${{ steps.version.outputs.version }}
     timeout-minutes: 25
@@ -73,9 +73,9 @@ jobs:
           cat > notes.md <<EOF
           ## DesktopRefresh $TAG 预发布版
 
-          适用于 macOS 13 及以上，支持 Apple Silicon 和 Intel。下载 DMG 后将应用拖入“应用程序”，打开应用即可测试闪烁并管理 Finder 扩展。
+          适用于 macOS 13 及以上，支持 Apple Silicon 和 Intel。下载 DMG 后将应用拖入“应用程序”，启动后在「隐私与安全性 → 辅助功能」中授权 DesktopRefresh。
 
-          采用 Ad-hoc 签名，未经 Apple 公证。桌面右键菜单、扩展加载和闪烁效果仍需实机验证。建议使用静态壁纸。
+          采用 Ad-hoc 签名，未经 Apple 公证。保留访达原生菜单，刷新只高亮桌面图标。按住 Option 右键可隐藏附加行。
 
           [安装与测试说明](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md)
           EOF
