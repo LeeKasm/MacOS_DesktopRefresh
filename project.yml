@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.1"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.2.2"
+    CURRENT_PROJECT_VERSION: "3"
     ONLY_ACTIVE_ARCH: NO
     GENERATE_INFOPLIST_FILE: NO
 targets:
@@ -16,7 +16,7 @@ targets:
     sources: [App/main.swift, App/AppIcon.icns]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.leekasm.DesktopRefresh
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.leekasm.AttachedRefresh
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/App.entitlements
     dependencies:
@@ -29,7 +29,7 @@ targets:
     sources: [Extension/FinderSync.swift]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.leekasm.DesktopRefresh.RefreshFinder
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.leekasm.AttachedRefresh.RefreshFinder
         INFOPLIST_FILE: Extension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Extension/Extension.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES

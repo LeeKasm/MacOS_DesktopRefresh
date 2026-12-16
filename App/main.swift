@@ -4,241 +4,317 @@ import OSLog
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let log = Logger(subsystem: "io.github.leekasm.DesktopRefresh", category: "Flash")
+let log = Logger(subsystem: "io.github.leekasm.AttachedRefresh", category: "Flash")
 
-// A non-activating window just above Finder icons, below ordinary windows.
-func cover(_ screen: NSScreen) -> NSPanel? {
-    let workspace = NSWorkspace.shared
-    guard let url = workspace.desktopImageURL(for: screen),
-          let image = NSImage(contentsOf: url),
-          image.size.width > 0, image.size.height > 0 else {
-        log.error("wallpaper unavailable")
-        return nil
-    }
-    let options = workspace.desktopImageOptions(for: screen)
-    let size = screen.frame.size
-    let bounds = NSRect(origin: .zero, size: size)
-    var rect = bounds
-    let scaling = (options?[.imageScaling] as? NSNumber)?.uintValue
-    if scaling != NSImageScaling.scaleAxesIndependently.rawValue {
-        let x = size.width / image.size.width
-        let y = size.height / image.size.height
-        let clip = options?[.allowClipping] as? Bool ?? true
-        var scale = clip ? max(x, y) : min(x, y)
-        if scaling == NSImageScaling.scaleNone.rawValue { scale = 1 }
-        if scaling == NSImageScaling.scaleProportionallyDown.rawValue { scale = min(1, scale) }
-        let w = image.size.width * scale, h = image.size.height * scale
-        rect = NSRect(x: (size.width-w)/2, y: (size.height-h)/2, width: w, height: h)
-    }
-    let fill = options?[.fillColor] as? NSColor ?? .black
-    let view = NSImageView(frame: bounds)
-    view.imageScaling = .scaleAxesIndependently
-    view.image = NSImage(size: size, flipped: false) { _ in
-        fill.setFill()
-        bounds.fill()
-        image.draw(in: rect)
-        return true
-    }
-    let panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
-    panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-    panel.hidesOnDeactivate = false
-    panel.ignoresMouseEvents = true
-    panel.hasShadow = false
-    panel.animationBehavior = .none
-    panel.collectionBehavior = [.stationary, .ignoresCycle, .transient]
-    panel.contentView = view
-    panel.setFrame(screen.frame, display: false)
-    panel.display()
-    return panel
-}
-
-// Only replace a verified Finder background menu. No event tap or keyboard monitor.
-final class Companion: NSObject {
-    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    var monitor: Any?
-    var flashing = false
-    var origin = CGPoint.zero
-    var generation = 0
-    let marker: Int64 = 805132
-    let system = AXUIElementCreateSystemWide()
-    override init() {
-        super.init()
-        AXUIElementSetMessagingTimeout(system, 0.15)
-        status.button?.title = "↻"
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: url) {
-            icon.size = NSSize(width: 21, height: 21)
-            status.button?.title = ""
-            status.button?.image = icon
-            status.button?.toolTip = "桌面刷新"
-        }
-        let menu = NSMenu()
-        menu.addItem(withTitle:"刷新桌面",action:#selector(refresh),keyEquivalent:"").target = self
-        menu.addItem(withTitle:"预览右键菜单",action:#selector(preview),keyEquivalent:"").target = self
-        menu.addItem(withTitle:"辅助功能设置…",action:#selector(settings),keyEquivalent:"").target = self
-        menu.addItem(withTitle:"退出 DesktopRefresh",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
-        status.menu = menu
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.rightMouseDown,.leftMouseDown]) { [weak self] e in
-            guard let self = self, let cg = e.cgEvent,
-                cg.getIntegerValueField(.eventSourceUserData) != self.marker else { return }
-            self.generation += 1
-            guard e.type == .rightMouseDown, !e.modifierFlags.contains(.option),
-                  AXIsProcessTrusted(), self.outsideWindows(cg.location) else { return }
-            self.origin = cg.location
-            self.lookup(self.generation, 6, nil)
-        }
-        if !CommandLine.arguments.contains("--test") {
-            let trusted = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
-            log.notice("Accessibility enabled: \(trusted)")
-        }
-    }
-    @objc func settings() {
-        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-    func outsideWindows(_ p: CGPoint) -> Bool {
-        guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly,0) as? [[String:Any]] else { return false }
-        return !rows.contains { row in
-            guard (row[kCGWindowLayer as String] as? Int) == 0,
-                  let b = row[kCGWindowBounds as String] as? [String:Any],
-                  let r = CGRect(dictionaryRepresentation:b as CFDictionary) else { return false }
-            return r.contains(p)
-        }
-    }
-    func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+// Only draw a translucent highlight inside the alpha mask of each Finder icon.
+// No desktop image, screen capture, Finder settings or changes to files.
+func iconHighlights() -> [NSPanel] {
+    guard AXIsProcessTrusted(),
+          let finder = NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.finder").first,
+          let top = NSScreen.screens.first?.frame.maxY else {return []}
+    let ax = AXUIElementCreateApplication(finder.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 0.15)
+    func attribute(_ item: AXUIElement, _ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
-        AXUIElementCopyAttributeValue(element,key as CFString,&value)
+        AXUIElementCopyAttributeValue(item, key as CFString, &value)
         return value
     }
-    func native() -> AXUIElement? {
-        guard let finder = NSWorkspace.shared.frontmostApplication,
-              finder.bundleIdentifier == "com.apple.finder" else { return nil }
-        let ax = AXUIElementCreateApplication(finder.processIdentifier)
-        if let v = attribute(ax,"AXShownMenuUIElement"), CFGetTypeID(v) == AXUIElementGetTypeID() {
-            return (v as! AXUIElement)
-        }
-        for dx in [12,-12] {
-            for dy in [12,-12] {
-                var hit: AXUIElement?
-                AXUIElementCopyElementAtPosition(system,Float(origin.x)+Float(dx),Float(origin.y)+Float(dy),&hit)
-                guard let element = hit else { continue }
-                var pid: pid_t = 0
-                AXUIElementGetPid(element,&pid)
-                guard pid == finder.processIdentifier else { continue }
-                if attribute(element,"AXRole") as? String == "AXMenu" { return element }
-                if let v = attribute(element,"AXParent"), CFGetTypeID(v) == AXUIElementGetTypeID() {
-                    let parent = v as! AXUIElement
-                    if attribute(parent,"AXRole") as? String == "AXMenu" { return parent }
-                }
-            }
-        }
-        return nil
+    func children(_ item: AXUIElement) -> [AXUIElement] {
+        attribute(item,"AXChildren") as? [AXUIElement] ?? []
     }
-    func lookup(_ token: Int, _ remaining: Int, _ command: String?) {
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.04) {
-            guard token == self.generation else { return }
-            guard let menu = self.native(), let children = self.attribute(menu,"AXChildren") as? [AXUIElement], !children.isEmpty else {
-                if remaining > 0 { self.lookup(token,remaining-1,command) }
-                else { log.notice("No accessible Finder menu") }
-                return
-            }
-            let titles = children.map { self.attribute($0,"AXTitle") as? String ?? "" }
-            guard let first = titles.first, ["新建文件夹","New Folder"].contains(first),
-                  let info = titles.first(where:{ ["显示简介","Get Info"].contains($0) }) else { return }
-            if let command = command {
-                if let i = titles.firstIndex(of:command), self.attribute(children[i],"AXEnabled") as? Bool == true {
-                    let outcome = AXUIElementPerformAction(children[i],"AXPress" as CFString)
-                    log.notice("Finder command result: \(outcome.rawValue)")
+    func frame(_ item: AXUIElement) -> CGRect? {
+        guard let raw = attribute(item,"AXFrame"), CFGetTypeID(raw) == AXValueGetTypeID() else {return nil}
+        var rect = CGRect.zero
+        guard AXValueGetValue(raw as! AXValue,.cgRect,&rect) else {return nil}
+        return CGRect(x:rect.minX,y:top-rect.maxY,width:rect.width,height:rect.height)
+    }
+    var panels = [NSPanel]()
+    let windows = attribute(ax,"AXWindows") as? [AXUIElement] ?? []
+    for window in windows where attribute(window,"AXRole") as? String == "AXScrollArea" {
+        guard let desktop = frame(window), NSScreen.screens.contains(where:{desktop.contains($0.visibleFrame)}) else {continue}
+        for group in children(window) where attribute(group,"AXRole") as? String == "AXGroup" {
+            for icon in children(group) where attribute(icon,"AXRole") as? String == "AXImage" {
+                guard let r = frame(icon), (12...160).contains(r.width), (12...160).contains(r.height),
+                      desktop.contains(r), let url = attribute(icon,"AXURL") as? URL, url.isFileURL else {continue}
+                let image = NSWorkspace.shared.icon(forFile:url.path)
+                let mask = NSImage(size:r.size,flipped:false) { bounds in
+                    image.draw(in:bounds)
+                    NSColor.white.setFill()
+                    bounds.fill(using:.sourceIn)
+                    return true
                 }
-                return
-            }
-            let custom = self.build(titles,first,info)
-            for item in custom.items {
-                if let name = item.representedObject as? String, let i = titles.firstIndex(of:name) {
-                    item.isEnabled = self.attribute(children[i],"AXEnabled") as? Bool ?? true
-                }
-            }
-            guard AXUIElementPerformAction(menu,"AXCancel" as CFString) == .success else {
-                log.notice("Finder menu did not accept AXCancel")
-                return
-            }
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.05) {
-                guard self.generation == token else { return }
-                log.notice("Custom desktop menu")
-                custom.popUp(positioning:nil,at:NSPoint(x:self.origin.x,y:CGDisplayBounds(CGMainDisplayID()).height-self.origin.y),in:nil)
+                let view = NSImageView(frame:NSRect(origin:.zero,size:r.size))
+                view.image = mask
+                view.imageScaling = .scaleAxesIndependently
+                let panel = NSPanel(contentRect:r,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+                panel.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+1)
+                panel.isOpaque = false
+                panel.backgroundColor = .clear
+                panel.hasShadow = false
+                panel.hidesOnDeactivate = false
+                panel.ignoresMouseEvents = true
+                panel.animationBehavior = .none
+                panel.collectionBehavior = [.stationary,.ignoresCycle,.transient]
+                panel.contentView = view
+                panel.setFrame(r,display:false)
+                panel.alphaValue = 0.78
+                panels.append(panel)
             }
         }
     }
-    func build(_ titles:[String], _ folder:String, _ info:String) -> NSMenu {
+    return panels
+}
+private var requestedIconAccess = false
+func flashIcons(done: @escaping () -> Void) {
+    guard AXIsProcessTrusted() else {
+        if !requestedIconAccess {
+            requestedIconAccess = true
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary)
+        }
+        log.notice("Icon pulse requires Accessibility")
+        done()
+        return
+    }
+    let panels = iconHighlights()
+    panels.forEach { $0.orderFrontRegardless() }
+    log.notice("Icon pulse count: \(panels.count)")
+    DispatchQueue.main.asyncAfter(deadline:.now()+0.065) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.085
+            panels.forEach { $0.animator().alphaValue = 0 }
+        } completionHandler: {
+            panels.forEach { $0.orderOut(nil) }
+            done()
+        }
+    }
+}
+
+// An independent, nonactivating row. Finder owns and tracks the entire native menu.
+final class RefreshRow: NSButton {
+    private var hover = false
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways,.mouseEnteredAndExited,.inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { resetHover() }
+    func resetHover() { hover = false; needsDisplay = true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { performClick(nil) }
+    override func draw(_ dirtyRect: NSRect) {
+        if hover {
+            NSColor.selectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx:4,dy:4), xRadius:8,yRadius:8).fill()
+        }
+        let color: NSColor = hover ? .selectedMenuItemTextColor : .labelColor
+        let font = NSFont.menuFont(ofSize: 0)
+        let label = NSAttributedString(string:title,attributes:[.font:font,.foregroundColor:color])
+        label.draw(at:NSPoint(x:31,y:round((bounds.height-label.size().height)/2)))
+        if let image = NSImage(systemSymbolName:"arrow.clockwise",accessibilityDescription:nil)?
+            .withSymbolConfiguration(.init(paletteColors:[color])) {
+            image.draw(in:NSRect(x:10,y:(bounds.height-15)/2,width:15,height:15))
+        }
+    }
+}
+func placement(_ menu: CGRect, _ area: CGRect) -> CGRect? {
+    let h: CGFloat = 32, gap: CGFloat = 2
+    let top = CGRect(x:menu.minX,y:menu.maxY+gap,width:menu.width,height:h)
+    let bottom = CGRect(x:menu.minX,y:menu.minY-gap-h,width:menu.width,height:h)
+    for rect in [top,bottom] where area.contains(rect) { return rect }
+    for x in [menu.minX-90,menu.maxX+gap] {
+        let rect = CGRect(x:x,y:menu.maxY-h,width:88,height:h)
+        if area.contains(rect) { return rect }
+    }
+    return nil
+}
+final class Companion: NSObject, NSApplicationDelegate {
+    let panel = NSPanel(contentRect:.zero, styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+    let row = RefreshRow(title:"刷新",target:nil,action:nil)
+    var timer: Timer?
+    var monitor: Any?
+    var flashing = false
+    let system = AXUIElementCreateSystemWide()
+    let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+    let mode = NSMenuItem(title:"在桌面菜单旁显示刷新",action:#selector(toggle),keyEquivalent:"")
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if urls.contains(where: { $0.absoluteString == "leekasm-attached-refresh://flash" }) { refresh() }
+    }
+    override init() {
+        super.init()
+        panel.level = .popUpMenu
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.transient,.canJoinAllSpaces,.ignoresCycle]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        let bg = NSVisualEffectView(frame:NSRect(x:0,y:0,width:163,height:32))
+        bg.material = .menu
+        bg.state = .active
+        bg.blendingMode = .behindWindow
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 12
+        bg.layer?.cornerCurve = .continuous
+        bg.layer?.masksToBounds = true
+        bg.layer?.borderWidth = 0.5
+        bg.layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        panel.setContentSize(bg.frame.size)
+        panel.contentView = bg
+        row.frame = bg.bounds
+        row.autoresizingMask = [.width,.height]
+        row.isBordered = false
+        row.target = self
+        row.action = #selector(clicked)
+        bg.addSubview(row)
+        status.button?.image = NSApp.applicationIconImage.copy() as? NSImage
+        status.button?.image?.size = NSSize(width:21,height:21)
+        status.button?.toolTip = "桌面刷新 · 原生菜单"
         let menu = NSMenu()
-        menu.autoenablesItems = false
-        func add(_ title:String, _ command:String) {
-            let item = menu.addItem(withTitle:title,action:#selector(replay(_:)),keyEquivalent:"")
-            item.target = self
-            item.representedObject = command
-        }
-        menu.addItem(withTitle:"刷新",action:#selector(refresh),keyEquivalent:"").target = self
+        menu.addItem(withTitle:"刷新桌面",action:#selector(refresh),keyEquivalent:"").target = self
+        mode.target = self
+        menu.addItem(mode)
+        menu.addItem(withTitle:"图标闪烁权限…",action:#selector(precision),keyEquivalent:"").target = self
         menu.addItem(.separator())
-        add("新建文件夹",folder)
-        add("显示简介",info)
-        for title in titles where ["更改墙纸…","更改壁纸…","使用叠放","整理","显示查看选项","Change Wallpaper…","Use Stacks","Clean Up","Show View Options"].contains(title) {
-            add(title,title)
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle:"显示原生菜单…",action:#selector(replay(_:)),keyEquivalent:"").target = self
-        return menu
-    }
-    @objc func replay(_ sender:NSMenuItem) {
-        let point = origin
-        let token = generation
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.12) {
-            guard token == self.generation, self.outsideWindows(point),
-                  NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
-            for kind in [CGEventType.rightMouseDown,.rightMouseUp] {
-                let e = CGEvent(mouseEventSource:nil,mouseType:kind,mouseCursorPosition:point,mouseButton:.right)
-                e?.setIntegerValueField(.eventSourceUserData,value:self.marker)
-                e?.post(tap:.cghidEventTap)
+        menu.addItem(withTitle:"退出桌面刷新",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        status.menu = menu
+        mode.state = UserDefaults.standard.bool(forKey:"hideRow") ? .off : .on
+        AXUIElementSetMessagingTimeout(system,0.06)
+        monitor = NSEvent.addGlobalMonitorForEvents(matching:[.rightMouseDown,.leftMouseDown,.otherMouseDown]) { [weak self] e in
+            guard let self = self else { return }
+            let p = NSEvent.mouseLocation
+            if e.type == .leftMouseDown && self.panel.isVisible && self.panel.frame.contains(p) {
+                self.clicked()
+                return
             }
-            if let title = sender.representedObject as? String { self.lookup(token,6,title) }
+            self.hide()
+            guard self.mode.state == .on, !e.modifierFlags.contains(.option),
+                  e.type == .rightMouseDown || (e.type == .leftMouseDown && e.modifierFlags.contains(.control)) else {return}
+            self.watch(p)
+        }
+        log.notice("Attached mode started")
+    }
+    @objc func precision() {
+        if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt":true] as CFDictionary) {
+            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        } else {
+            let alert = NSAlert()
+            alert.messageText = "已允许图标闪烁"
+            alert.informativeText = "仅高亮桌面图标，壁纸和文件名保持不变。"
+            alert.runModal()
         }
     }
-    @objc func preview() {
-        let menu = build([],"新建文件夹","显示简介")
-        for item in menu.items where item.title != "刷新" { item.isEnabled = false }
-        menu.popUp(positioning:nil,at:NSEvent.mouseLocation,in:nil)
+    @objc func toggle() {
+        hide()
+        mode.state = mode.state == .on ? .off : .on
+        UserDefaults.standard.set(mode.state == .off,forKey:"hideRow")
+    }
+    func hide() {
+        timer?.invalidate()
+        timer = nil
+        panel.orderOut(nil)
+        row.resetHover()
+    }
+    @objc func clicked() {
+        guard timer != nil else { return }
+        hide()
+        refresh()
+    }
+    func verify(_ r: CGRect, _ pid:pid_t) -> Bool {
+        // When trusted, check Finder's desktop-specific commands without changing its menu.
+        guard AXIsProcessTrusted() else {
+            // Conservative fallback for compact desktop menus. Skip long file menus.
+            return (120...250).contains(r.width) && (235...380).contains(r.height)
+        }
+        var hit:AXUIElement?
+        AXUIElementCopyElementAtPosition(system,Float(r.midX),Float(r.minY+14),&hit)
+        guard let item=hit else {return false}
+        var owner:pid_t=0
+        AXUIElementGetPid(item,&owner)
+        guard owner==pid else {return false}
+        func attr(_ e:AXUIElement,_ key:String)->CFTypeRef? {
+            var v:CFTypeRef?
+            AXUIElementCopyAttributeValue(e,key as CFString,&v)
+            return v
+        }
+        guard let v=attr(item,"AXParent"),CFGetTypeID(v)==AXUIElementGetTypeID(),
+              let children=attr(v as! AXUIElement,"AXChildren") as? [AXUIElement] else {return false}
+        let titles=children.compactMap{attr($0,"AXTitle") as? String}
+        return titles.contains(where:{["新建文件夹","New Folder","新增檔案夾"].contains($0)}) &&
+            titles.contains(where:{["使用叠放","Use Stacks","使用堆疊","更改墙纸…","Change Wallpaper…"].contains($0)})
+    }
+    func watch(_ point:NSPoint) {
+        guard let screen=NSScreen.screens.first(where:{$0.visibleFrame.contains(point)}),
+              let top=NSScreen.screens.first?.frame.maxY,
+              let pid=NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.finder").first?.processIdentifier else {return}
+        let q = CGPoint(x:point.x,y:top-point.y)
+        var id:Int?
+        let start=ProcessInfo.processInfo.systemUptime
+        var lastCheck = start
+        func poll() {
+            let now=ProcessInfo.processInfo.systemUptime
+            guard let rows=CGWindowListCopyWindowInfo(.optionOnScreenOnly,0) as? [[String:Any]] else {hide();return}
+            var found:(Int,CGRect)?
+            for entry in rows {
+                guard let layer=entry["kCGWindowLayer"] as? Int,
+                      let b=entry["kCGWindowBounds"] as? [String:Any],
+                      let rect=CGRect(dictionaryRepresentation:b as CFDictionary) else {continue}
+                if layer==0 && rect.contains(q) {hide();return}
+                guard entry["kCGWindowOwnerPID"] as? Int == Int(pid),
+                      layer == NSWindow.Level.popUpMenu.rawValue,
+                      let n=entry["kCGWindowNumber"] as? Int,
+                      id == nil || id == n, rect.width>90,rect.height>100,
+                      rect.insetBy(dx:-15,dy:-15).contains(q) else {continue}
+                found=(n,rect)
+            }
+            guard let (n,r)=found else {
+                if id != nil || now-start>0.55 {hide()}
+                return
+            }
+            if id==nil {
+                guard verify(r,pid) else {if now-start>0.35 {hide()};return}
+                id=n
+            }
+            let menu=CGRect(x:r.minX,y:top-r.maxY,width:r.width,height:r.height)
+            guard let frame=placement(menu,screen.visibleFrame) else {hide();return}
+            if panel.frame != frame {panel.setFrame(frame,display:true)}
+            if !panel.isVisible {
+                panel.orderFrontRegardless()
+                log.notice("Attached row displayed")
+            }
+        }
+        timer=Timer.scheduledTimer(withTimeInterval:0.02,repeats:true){ _ in
+            let now=ProcessInfo.processInfo.systemUptime
+            if id != nil && now-lastCheck<0.045 {return}
+            lastCheck=now
+            poll()
+        }
+        poll()
     }
     @objc func refresh() {
         guard !flashing else { return }
         flashing = true
-        let panels = NSScreen.screens.compactMap(cover)
-        panels.forEach { $0.orderFrontRegardless() }
-        log.notice("companion flash panels: \(panels.count)")
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.10) {
-            panels.forEach { $0.orderOut(nil) }
-            self.flashing = false
-        }
+        flashIcons { self.flashing = false }
     }
 }
 if CommandLine.arguments.contains("--test") {
-    let c = Companion()
-    let menu = c.build(["使用叠放","整理"],"新建文件夹","显示简介")
-    precondition(menu.items.prefix(4).map { $0.isSeparatorItem ? "-" : $0.title } == ["刷新","-","新建文件夹","显示简介"])
-    precondition(menu.items[0].action == #selector(Companion.refresh))
-    print("PASS",menu.items.map { $0.isSeparatorItem ? "-" : $0.title },AXIsProcessTrusted())
+    for x in [-1200,0,1200] {
+        let a=CGRect(x:x,y:0,width:1200,height:800)
+        for y in [0,300,493,700] {
+            let m=CGRect(x:x+20,y:y,width:163,height:307)
+            if a.contains(m) {let f=placement(m,a)!;precondition(!m.intersects(f) && a.contains(f) && f.width==m.width)}
+        }
+        let tall=CGRect(x:x+300,y:0,width:200,height:800)
+        precondition(!placement(tall,a)!.intersects(tall))
+    }
+    print("PASS placement")
     exit(0)
 }
 if CommandLine.arguments.contains("--flash") {
-    let panels = NSScreen.screens.compactMap(cover)
-    guard !panels.isEmpty else { exit(0) }
-    // Never change Finder preferences. Even a process crash removes these windows.
-    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { _exit(0) }
-    panels.forEach { $0.orderFrontRegardless() }
-    log.notice("flash started")
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) {
-        panels.forEach { $0.orderOut(nil) }
-        app.terminate(nil)
-    }
+    DispatchQueue.main.async { flashIcons { app.terminate(nil) } }
     app.run()
 } else {
     let companion = Companion()
+    app.delegate = companion
     withExtendedLifetime(companion) { app.run() }
 }

@@ -2,7 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDisplayName</key>
+	<key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleURLName</key><string>io.github.leekasm.AttachedRefresh</string>
+        <key>CFBundleURLSchemes</key><array><string>leekasm-attached-refresh</string></array>
+    </dict></array>
+    <key>CFBundleDisplayName</key>
 	<string>DesktopRefresh</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>

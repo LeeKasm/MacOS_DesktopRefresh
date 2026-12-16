@@ -21,8 +21,12 @@ for exe in "$ext/Contents/MacOS/RefreshFinder" "$app/Contents/MacOS/DesktopRefre
   lipo "$exe" -verify_arch arm64 x86_64
 done
 plutil -p "$ext/Contents/Info.plist"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
 codesign --force --sign - --entitlements Extension/Extension.entitlements "$ext"
 codesign --force --sign - --entitlements App/App.entitlements "$app"
+else
+  bash scripts/sign-local.sh "$app"
+fi
 for bundle in "$ext" "$app"; do
   codesign -dv --verbose=4 "$bundle"
   codesign --verify --all-architectures --strict --verbose=4 "$bundle"
