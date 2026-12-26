@@ -73,9 +73,9 @@ jobs:
           cat > notes.md <<EOF
           ## DesktopRefresh $TAG 预发布版
 
-          适用于 macOS 13 及以上，支持 Apple Silicon 和 Intel。下载 DMG 后将应用拖入“应用程序”，启动后在「隐私与安全性 → 辅助功能」中授权 DesktopRefresh。
+          适用于 macOS 13 及以上，支持 Apple Silicon 和 Intel。下载 DMG 后将应用拖入“应用程序”并启动；macOS 27.3 及以上请在「隐私与安全性 → 系统与 App 保护覆盖」中添加 DesktopRefresh 并允许控制“访达”，较早系统在「隐私与安全性 → 辅助功能」中授权。
 
-          采用 Ad-hoc 签名，未经 Apple 公证。保留访达原生菜单，刷新只高亮桌面图标。按住 Option 右键可隐藏附加行。
+          采用 Ad-hoc 签名，未经 Apple 公证。保留访达原生菜单，附加“刷新”行与菜单卡片同宽贴合，刷新只高亮桌面图标。按住 Option 右键可隐藏附加行。
 
           [安装与测试说明](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md)
           EOF
