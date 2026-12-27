@@ -9,7 +9,7 @@ final class FinderSync: FIFinderSync {
 
     override init() {
         super.init()
-        // The sandbox home can point into Library/Containers.
+        // 沙盒中的主目录可能指向容器目录，因此从用户记录获取真实主目录。
         guard let home = getpwuid(getuid())?.pointee.pw_dir else {
             log.error("home unavailable")
             return

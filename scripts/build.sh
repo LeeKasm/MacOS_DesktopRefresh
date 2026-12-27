@@ -1,6 +1,6 @@
 #!/bin/bash
 set -Eeuo pipefail
-trap 'echo "::error::Line $LINENO failed: $BASH_COMMAND"' ERR
+trap 'echo "::error::第 $LINENO 行执行失败: $BASH_COMMAND"' ERR
 cd "$(dirname "$0")/.."
 mkdir -p build dist
 xcodebuild -version
@@ -22,8 +22,8 @@ for exe in "$ext/Contents/MacOS/RefreshFinder" "$app/Contents/MacOS/DesktopRefre
 done
 plutil -p "$ext/Contents/Info.plist"
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-codesign --force --sign - --entitlements Extension/Extension.entitlements "$ext"
-codesign --force --sign - --entitlements App/App.entitlements "$app"
+  codesign --force --sign - --entitlements Extension/Extension.entitlements "$ext"
+  codesign --force --sign - --entitlements App/App.entitlements "$app"
 else
   bash scripts/sign-local.sh "$app"
 fi
@@ -32,10 +32,14 @@ for bundle in "$ext" "$app"; do
   codesign --verify --all-architectures --strict --verbose=4 "$bundle"
 done
 codesign --verify --deep --strict --verbose=4 "$app"
+# 运行实际签名后的程序，测试失败时不生成安装包。
+"$app/Contents/MacOS/DesktopRefresh" --test
 ditto -c -k --keepParent "$app" dist/DesktopRefresh.zip
+unzip -tq dist/DesktopRefresh.zip
 stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
 ditto "$app" "$stage/DesktopRefresh.app"
 ln -s /Applications "$stage/Applications"
 hdiutil create -ov -volname DesktopRefresh -srcfolder "$stage" -fs HFS+ -format UDZO dist/DesktopRefresh.dmg
 hdiutil verify dist/DesktopRefresh.dmg
-(cd dist && shasum -a 256 DesktopRefresh.{zip,dmg} > SHA256SUMS)
+(cd dist && shasum -a 256 DesktopRefresh.{zip,dmg} > SHA256SUMS && shasum -a 256 -c SHA256SUMS)

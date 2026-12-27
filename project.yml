@@ -5,15 +5,18 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.6"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.2.7"
+    CURRENT_PROJECT_VERSION: "8"
     ONLY_ACTIVE_ARCH: NO
     GENERATE_INFOPLIST_FILE: NO
 targets:
   DesktopRefresh:
     type: application
     platform: macOS
-    sources: [App/main.swift, App/AppIcon.icns]
+    sources:
+      - path: App
+        excludes: [Info.plist, App.entitlements]
+      - path: Tests/RegressionTests.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.leekasm.AttachedRefresh
